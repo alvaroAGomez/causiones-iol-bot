@@ -61,6 +61,8 @@ class ServicioCauciones:
         self._collection_lock = Lock()
 
     def _es_horario_mercado(self) -> bool:
+        if Config.MOCK_MODE:
+            return True
         tz = pytz.timezone('America/Argentina/Buenos_Aires')
         ahora = datetime.now(tz)
         if ahora.weekday() > 4 or ahora.date() in Config.DIAS_SIN_CAUCIONES:
