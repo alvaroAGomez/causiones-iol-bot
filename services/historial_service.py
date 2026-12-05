@@ -54,7 +54,7 @@ class HistorialService:
         # del día anterior antes de que abra el mercado)
         self._acumuladores: Dict[date, _AcumuladorDia] = {}
 
-    def agregar_punto(self, datos: List[DatosCaucion]):
+    def agregar_punto(self, datos: List[DatosCaucion], plazo_minimo: Optional[int] = None):
         tz = pytz.timezone('America/Argentina/Buenos_Aires')
         ahora = datetime.now(tz)
 
@@ -76,7 +76,7 @@ class HistorialService:
 
         hoy = ahora.date()
         # Tasa representativa del snapshot (1 día, o 3 días si es viernes)
-        dias_objetivo = 3 if hoy.weekday() == 4 else 1
+        dias_objetivo = plazo_minimo if plazo_minimo is not None else min(mapa)
         tasa_representativa = mapa.get(dias_objetivo, 0.0)
 
         # 1. Actualizar historial de gráficos (cappado)
