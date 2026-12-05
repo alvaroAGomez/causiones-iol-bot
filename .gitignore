@@ -43,3 +43,6 @@ Thumbs.db
 # Project runtime data
 bot_datos.pickle
 *.log
+
+# Persistencia aislada de pruebas
+bot_datos_mock.pickle*
