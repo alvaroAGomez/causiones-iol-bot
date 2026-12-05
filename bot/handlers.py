@@ -1,4 +1,5 @@
 import logging
+import asyncio
 from datetime import datetime
 
 import pytz
@@ -16,7 +17,7 @@ from services.caucion_service import ServicioCauciones
 logger = logging.getLogger(__name__)
 
 # Estados del menú
-MENU_TNA, MENU_TIEMPO, MENU_VAR, MENU_DIAS, SELECCIONANDO = range(5)
+MENU_TNA, MENU_TIEMPO, MENU_VAR, MENU_DIAS, SELECCIONANDO, MENU_PLAZOS = range(6)
 
 
 class BotHandlers:
@@ -318,12 +319,14 @@ class BotHandlers:
             return ConversationHandler.END
 
         cfg = context.user_data.get('config')
+        plazos = self._texto_plazos(cfg)
         top3_estado = "Activado" if cfg.mostrar_top3 else "Desactivado"
         
         keyboard = [
             [InlineKeyboardButton(f"⚙️ Tasa Objetivo (Actual: {cfg.tna_objetivo}%)", callback_data='menu_tna')],
             [InlineKeyboardButton(f"⏱️ Frecuencia (Actual: {cfg.intervalo_minutos} min)", callback_data='menu_tiempo')],
             [InlineKeyboardButton(f"🛡️ Anti-Spam (Actual: {cfg.variacion_minima}%)", callback_data='menu_var')],
+            [InlineKeyboardButton(f"📅 Plazos de alertas: {plazos}", callback_data='menu_plazos')],
             [InlineKeyboardButton(f"📊 Días de Gráfico (Actual: {cfg.dias_grafico_custom}d)", callback_data='menu_dias')],
             [InlineKeyboardButton(f"🏆 Top 3: {top3_estado}", callback_data='menu_top3')],
             [
@@ -352,6 +355,32 @@ class BotHandlers:
             parse_mode='Markdown'
         )
         return SELECCIONANDO
+
+    @staticmethod
+    def _texto_plazos(cfg):
+        valores = ["Auto"] if getattr(cfg, "plazo_automatico", True) else []
+        valores.extend(f"{d}d" for d in getattr(cfg, "plazos_alertas", []))
+        return ", ".join(valores)
+
+    async def input_plazos(self, update, context):
+        if not self._esta_autorizado(update.effective_user.id, context):
+            return ConversationHandler.END
+        partes = update.message.text.lower().replace(",", " ").split()
+        try:
+            auto = "auto" in partes
+            dias = sorted(set(int(p) for p in partes if p != "auto"))
+            if (not auto and not dias) or any(d < 1 or d > 60 for d in dias):
+                raise ValueError
+        except ValueError:
+            await update.message.reply_text("Ingresá auto, o plazos entre 1 y 60 separados por espacios. Ejemplo: auto 2 7")
+            return MENU_PLAZOS
+        cfg = context.user_data["config"]
+        cfg.plazo_automatico = auto
+        cfg.plazos_alertas = dias
+        cfg.ultima_tasa_notificada_max = 0.0
+        cfg.memoria_tasas_detallada = {}
+        await update.message.reply_text(f"Plazos guardados: {self._texto_plazos(cfg)}")
+        return ConversationHandler.END
 
     async def callback_menu(self, update: Update, context: ContextTypes.DEFAULT_TYPE):
         query = update.callback_query
@@ -389,6 +418,13 @@ class BotHandlers:
             )
             return MENU_VAR
             
+        elif query.data == 'menu_plazos':
+            await query.message.reply_text(
+                "Elegí los plazos de tus alertas. Auto significa el menor vencimiento habilitado por IOL, incluso en feriados. "
+                "Podés combinarlo con días exactos: auto 2 7. También podés ingresar solo 2 3 7."
+            )
+            return MENU_PLAZOS
+
         elif query.data == 'menu_dias':
             await query.message.reply_text(
                 "📊 *Gráfico Personalizado*\n\n"
@@ -506,22 +542,20 @@ class BotHandlers:
         if not self._es_horario_mercado():
             return
 
-        res = self.svc.analizar(config.tna_objetivo)
+        res = await asyncio.to_thread(self.svc.analizar, config.tna_objetivo, config)
         if not res.top_3:
             return
 
         mejor_tasa = res.tasa_maxima or 0.0
         enviar = False
 
-        if res.hay_alerta_critica:
-            enviar = True
-        else:
-            if config.mostrar_top3:
-                if (res.oportunidades or res.top_3) and abs(mejor_tasa - config.ultima_tasa_notificada_max) >= config.variacion_minima:
-                    enviar = True
-            else:
-                if res.oportunidades and abs(mejor_tasa - config.ultima_tasa_notificada_max) >= config.variacion_minima:
-                    enviar = True
+        candidatas = {d.dias: d.tasa for d in res.oportunidades}
+        candidatas.update({d.dias: d.tasa for d in res.top_3 if d.tasa >= 100})
+        enviar = any(
+            dias not in config.memoria_tasas_detallada
+            or abs(tasa - config.memoria_tasas_detallada[dias]) >= config.variacion_minima
+            for dias, tasa in candidatas.items()
+        )
 
         if enviar:
             try:
@@ -545,7 +579,7 @@ class BotHandlers:
         try:
             if not self._es_horario_mercado():
                 return
-            datos = self.svc.obtener_datos()
+            datos = await asyncio.to_thread(self.svc.obtener_datos)
             if datos:
                 logger.info(f"🔄 Global: {len(datos)} regs")
                 tz = pytz.timezone('America/Argentina/Buenos_Aires')
@@ -553,18 +587,19 @@ class BotHandlers:
                 max_tasa = max(d.tasa for d in datos) if datos else 0.0
                 if max_tasa >= 100:
                     logger.info(f"☢️ ALERTA NUCLEAR: {max_tasa}%")
-                    res_nuclear = self.svc.analizar(0)
                     for uid, data in context.application.user_data.items():
                         cfg = data.get('config')
                         if cfg and isinstance(cfg, ConfiguracionUsuario) and cfg.autorizado:
-                            if abs(max_tasa - cfg.ultima_tasa_notificada_max) >= cfg.variacion_minima:
+                            res_nuclear = self.svc.analizar(cfg.tna_objetivo, cfg, datos)
+                            tasa_usuario = res_nuclear.tasa_maxima or 0.0
+                            if res_nuclear.hay_alerta_critica and abs(tasa_usuario - cfg.ultima_tasa_notificada_max) >= cfg.variacion_minima:
                                 try:
                                     msg = self.fmt.reporte(res_nuclear, cfg.tna_objetivo, cfg.memoria_tasas_detallada, cfg.mostrar_top3)
                                     if msg.strip():
                                         if not self._es_horario_mercado():
                                             return
                                         await context.bot.send_message(uid, msg, parse_mode='Markdown')
-                                        cfg.ultima_tasa_notificada_max = max_tasa
+                                        cfg.ultima_tasa_notificada_max = tasa_usuario
                                         nueva_memoria = cfg.memoria_tasas_detallada.copy()
                                         for item in res_nuclear.top_3 + res_nuclear.oportunidades:
                                             nueva_memoria[item.dias] = item.tasa
@@ -601,9 +636,9 @@ class BotHandlers:
         msg_extra = ""
         if not self._es_horario_mercado():
             msg_extra = "\n🌑 *MERCADO CERRADO* (Datos del cierre anterior)\n"
-        res = self.svc.analizar(cfg.tna_objetivo)
+        res = await asyncio.to_thread(self.svc.analizar, cfg.tna_objetivo, cfg)
         if not res.top_3:
-            return await update.message.reply_text("📉 Sin datos actualmente.")
+            return await update.message.reply_text("📉 Sin cotización para tus plazos seleccionados.")
         await update.message.reply_text(
             f"🔎 *Tasas Actuales* (Tu Objetivo: {cfg.tna_objetivo}%){msg_extra}\n\n"
             + self.fmt.reporte(res, cfg.tna_objetivo, cfg.memoria_tasas_detallada, cfg.mostrar_top3),
