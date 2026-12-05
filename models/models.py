@@ -39,5 +39,8 @@ class ConfiguracionUsuario:
     ultima_tasa_notificada_max: float = 0.0
     memoria_tasas_detallada: Dict[int, float] = field(default_factory=dict)
 
+    plazo_automatico: bool = True
+    plazos_alertas: List[int] = field(default_factory=list)
+
     def validar(self) -> bool:
         return self.tna_objetivo >= 0 and self.intervalo_minutos > 0 and self.variacion_minima >= 0
