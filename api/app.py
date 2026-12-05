@@ -85,11 +85,13 @@ def _crear_app(svc: ServicioCauciones) -> FastAPI:
         stats = svc.get_estadisticas_hoy()
         if stats is None:
             raise HTTPException(status_code=503, detail="Sin datos disponibles todavía")
+        if Config.MOCK_MODE:
+            stats = {**stats, 'simulado': True, 'mercado_abierto': False}
         return stats
 
     @app.get("/health", tags=["Sistema"])
     async def health():
-        return {"status": "ok", "tiene_historial": svc.tiene_grafico()}
+        return {"status": "ok", "tiene_historial": svc.tiene_grafico(), **({"simulado": True} if Config.MOCK_MODE else {})}
 
     return app
 
