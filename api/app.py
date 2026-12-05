@@ -41,7 +41,7 @@ def _crear_app(svc: ServicioCauciones) -> FastAPI:
     """
     app = FastAPI(
         title="Cauciones IOL API",
-        description="Estadísticas de cauciones scrapeadas de IOL",
+        description="Estadísticas de cauciones de IOL REST",
         version="1.0.0",
     )
 
