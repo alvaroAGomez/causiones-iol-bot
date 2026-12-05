@@ -41,7 +41,12 @@ logger = logging.getLogger(__name__)
 
 
 def construir_servicio() -> ServicioCauciones:
-    scraper   = IOLRestProvider()
+    if Config.MOCK_MODE:
+        from services.iol_mock import construir_mock
+        logger.warning('MODO SIMULACION: datos ficticios, sin conexión a IOL')
+        scraper = construir_mock(Config.IOL_MOCK_SCENARIO)
+    else:
+        scraper = IOLRestProvider()
     cache     = CacheService()
     historial = HistorialService()
     analizador = AnalizadorMercado()
