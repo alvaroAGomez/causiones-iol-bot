@@ -103,7 +103,10 @@ class ServicioCauciones:
                 if minimo is not None:
                     plazos.add(minimo)
             datos = [d for d in datos if d.dias in plazos]
-        return self.analizador.analizar(datos, objetivo)
+        resultado = self.analizador.analizar(datos, objetivo)
+        if config is not None:
+            resultado.oportunidades = sorted([d for d in datos if d.tasa >= objetivo], key=lambda d: d.dias)
+        return resultado
 
     def get_historial(self):
         return self.historial.obtener_historial()
