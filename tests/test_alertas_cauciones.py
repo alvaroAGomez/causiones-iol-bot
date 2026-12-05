@@ -51,7 +51,7 @@ class AlertasCaucionesTests(unittest.IsolatedAsyncioTestCase):
         self.datos = [DatosCaucion(1, 105.0)]
         self.servicio = Mock(spec=ServicioCauciones)
         self.servicio.obtener_datos.return_value = self.datos
-        self.servicio.analizar.side_effect = lambda objetivo: AnalizadorMercado.analizar(
+        self.servicio.analizar.side_effect = lambda objetivo, config=None, datos=None: AnalizadorMercado.analizar(
             self.datos, objetivo
         )
         self.handlers = BotHandlers(self.servicio, Mock(**{"reporte.return_value": "Alerta"}))
