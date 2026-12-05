@@ -225,3 +225,32 @@ Las pruebas usan respuestas simuladas de IOL y Telegram, un reloj controlado y l
 ## Migración a IOL REST
 
 Copiar `.env.example` a `.env` y completar `IOL_USERNAME`, `IOL_PASSWORD` e `IOL_POLL_SECONDS` (300 por defecto). El bot usa exclusivamente la API REST para cotizaciones ARS; el scraper queda como código legacy sin uso en main.py. No se realizan operaciones bursátiles. En `/menu` → Plazos de alertas, ingresar `auto` (menor vencimiento habilitado), `auto 2 7` o `2 3 7` (días exactos, 1–60). Los usuarios existentes migran al modo automático. El Top 3 queda limitado a los plazos seleccionados. Los gráficos mantienen su configuración anterior. Ejecutar `python -m unittest discover -s tests -v` antes de desplegar. Confirmar tasas tomadoras y límites de IOL en una rueda real antes de producción.
+
+
+## Pruebas locales sin IOL
+
+Usar un token de un bot Telegram de pruebas (BotFather), no el bot de producción.
+En el archivo local .env:
+
+```dotenv
+IOL_MODE=mock
+IOL_MOCK_SCENARIO=normal
+IOL_MOCK_POLL_SECONDS=10
+API_HOST=127.0.0.1
+```
+
+No requiere usuario ni contraseña IOL. El proveedor REST procesa respuestas HTTP
+simuladas mediante httpx.MockTransport, sin conexión de red a IOL. El bot de
+Telegram sí requiere conexión y su propio token. La persistencia de usuarios
+mock se guarda en bot_datos_mock.pickle, separada de producción.
+
+Escenarios editables en fixtures/iol_mock.json: normal (4, 7, 14, 30 días,
+incluye pico de 105% y ausencia de cotización a 7 días) y weekday (1, 2, 3, 7).
+Cada ciclo recorre un snapshot y vuelve al primero al terminar.
+
+Con python main.py, probar /start, /menu, /ahora, /tendencia y /mitendencia.
+Configurar alertas a 0.1 minutos para observar los ciclos rápidamente.
+Consultar GET /api/estadisticas/hoy: en mock devuelve simulado=true y
+mercado_abierto=false. El historial se llena a medida que pasan los ciclos.
+Para volver a producción, IOL_MODE=rest y credenciales reales; nunca publicar
+el .env. Ejecutar pruebas con IOL_MODE=rest (usan transportes HTTP simulados).
