@@ -29,6 +29,8 @@ class BotHandlers:
     #  HELPERS                                                             #
     # ------------------------------------------------------------------ #
     def _es_horario_mercado(self) -> bool:
+        if Config.MOCK_MODE:
+            return True
         tz = pytz.timezone('America/Argentina/Buenos_Aires')
         ahora = datetime.now(tz)
         if ahora.weekday() > 4 or ahora.date() in Config.DIAS_SIN_CAUCIONES:
@@ -564,7 +566,7 @@ class BotHandlers:
                     return
                 if not self._es_horario_mercado():
                     return
-                await context.bot.send_message(job.chat_id, msg, parse_mode='Markdown')
+                await context.bot.send_message(job.chat_id, ('[SIMULACIÓN] ' if Config.MOCK_MODE else '') + msg, parse_mode='Markdown')
                 config.ultima_tasa_notificada_max = mejor_tasa
                 nueva_memoria = config.memoria_tasas_detallada.copy()
                 for item in res.top_3 + res.oportunidades:
@@ -598,7 +600,7 @@ class BotHandlers:
                                     if msg.strip():
                                         if not self._es_horario_mercado():
                                             return
-                                        await context.bot.send_message(uid, msg, parse_mode='Markdown')
+                                        await context.bot.send_message(uid, ('[SIMULACIÓN] ' if Config.MOCK_MODE else '') + msg, parse_mode='Markdown')
                                         cfg.ultima_tasa_notificada_max = tasa_usuario
                                         nueva_memoria = cfg.memoria_tasas_detallada.copy()
                                         for item in res_nuclear.top_3 + res_nuclear.oportunidades:
@@ -633,7 +635,7 @@ class BotHandlers:
             return
         self._actualizar_identidad(update.effective_user, context)
         cfg = context.user_data.get('config')
-        msg_extra = ""
+        msg_extra = "\n[SIMULACIÓN: datos ficticios]\n" if Config.MOCK_MODE else ""
         if not self._es_horario_mercado():
             msg_extra = "\n🌑 *MERCADO CERRADO* (Datos del cierre anterior)\n"
         res = await asyncio.to_thread(self.svc.analizar, cfg.tna_objetivo, cfg)
@@ -654,7 +656,7 @@ class BotHandlers:
         await update.effective_message.reply_text("🎨 Generando gráfico general...")
         img = GeneradorGraficos.generar_general(self.svc.get_historial())
         if img:
-            await update.effective_message.reply_photo(img, caption="📊 Tendencia General del Mercado")
+            await update.effective_message.reply_photo(img, caption=("[SIMULACIÓN] " if Config.MOCK_MODE else "") + "📊 Tendencia General del Mercado")
         else:
             await update.effective_message.reply_text("⚠️ Gráfico vacío por el momento.")
 
@@ -668,7 +670,7 @@ class BotHandlers:
         await update.effective_message.reply_text(f"🎨 Generando gráfico de *{dias} días*...", parse_mode='Markdown')
         img = GeneradorGraficos.generar_custom(self.svc.get_historial(), dias)
         if img:
-            await update.effective_message.reply_photo(img, caption=f"📊 Tendencia a {dias} días")
+            await update.effective_message.reply_photo(img, caption=("[SIMULACIÓN] " if Config.MOCK_MODE else "") + f"📊 Tendencia a {dias} días")
         else:
             await update.effective_message.reply_text("⚠️ Sin datos para ese plazo en este momento.")
 
