@@ -219,5 +219,9 @@ Las pruebas usan respuestas simuladas de IOL y Telegram, un reloj controlado y l
 - El archivo `.env` está excluido de git por seguridad.
 - `bot_datos.pickle` (persistencia de usuarios) también se ignora en git.
 - El bot monitorea de lunes a viernes, de 10:25 hasta antes de las 17:00 (hora argentina). Actualizá `Config.DIAS_SIN_CAUCIONES` en `config.py` con las jornadas sin cauciones del [calendario de BYMA](https://www.byma.com.ar/mercado/calendario-bursatil).
-- Los datos se scrapean periódicamente y se mantienen en caché para optimizar rendimiento.
+- Los datos se consultan mediante IOL REST periódicamente y se mantienen en caché para optimizar rendimiento.
 - El archivo `Causiones-IOL-Bot.py` es una versión legacy monolítica; el entrypoint recomendado es `main.py`.
+
+## Migración a IOL REST
+
+Copiar `.env.example` a `.env` y completar `IOL_USERNAME`, `IOL_PASSWORD` e `IOL_POLL_SECONDS` (300 por defecto). El bot usa exclusivamente la API REST para cotizaciones ARS; el scraper queda como código legacy sin uso en main.py. No se realizan operaciones bursátiles. En `/menu` → Plazos de alertas, ingresar `auto` (menor vencimiento habilitado), `auto 2 7` o `2 3 7` (días exactos, 1–60). Los usuarios existentes migran al modo automático. El Top 3 queda limitado a los plazos seleccionados. Los gráficos mantienen su configuración anterior. Ejecutar `python -m unittest discover -s tests -v` antes de desplegar. Confirmar tasas tomadoras y límites de IOL en una rueda real antes de producción.
