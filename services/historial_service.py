@@ -98,6 +98,8 @@ class HistorialService:
             del self._acumuladores[f]
 
     def _es_horario_mercado(self, ahora: datetime) -> bool:
+        if Config.MOCK_MODE:
+            return True
         if ahora.weekday() > 4 or ahora.date() in Config.DIAS_SIN_CAUCIONES:
             return False
         return Config.HORA_APERTURA <= ahora.time() < Config.HORA_CIERRE
