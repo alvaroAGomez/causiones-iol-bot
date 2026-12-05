@@ -146,5 +146,5 @@ class HistorialTests(unittest.TestCase):
         tz = pytz.timezone("America/Argentina/Buenos_Aires")
         reloj.now.return_value = tz.localize(datetime(2026, 11, 13, 12))
         historial = HistorialService()
-        historial.agregar_punto([DatosCaucion(1, 80), DatosCaucion(3, 25)])
+        historial.agregar_punto([DatosCaucion(1, 80), DatosCaucion(3, 25)], plazo_minimo=3)
         self.assertEqual(historial.get_estadisticas_hoy()["promedio"], 25)
