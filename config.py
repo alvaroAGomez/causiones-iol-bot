@@ -36,8 +36,8 @@ class Config:
 
     # --- IOL ---
     IOL_URL: str = "https://iol.invertironline.com/mercado/cotizaciones/argentina/cauciones"
-    CACHE_TTL_SECONDS: int = int(os.getenv('IOL_POLL_SECONDS', '300')) + 30
-    GLOBAL_SCRAPE_INTERVAL: int = int(os.getenv('IOL_POLL_SECONDS', '300'))
+    CACHE_TTL_SECONDS: int = max(30, int(os.getenv('IOL_POLL_SECONDS', '300')))
+    GLOBAL_SCRAPE_INTERVAL: int = max(30, int(os.getenv('IOL_POLL_SECONDS', '300')))
     HISTORY_MIN_INTERVAL_SECONDS: int = 30
     PERSISTENCE_FILE: str = 'bot_datos.pickle'
 
