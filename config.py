@@ -35,11 +35,17 @@ class Config:
     DONAR_MP_LINK: str = os.getenv("DONAR_MP_LINK", "").strip()
 
     # --- IOL ---
+    IOL_MODE = os.getenv('IOL_MODE', 'rest').strip().lower()
+    if IOL_MODE not in {'rest', 'mock'}:
+        raise ValueError('IOL_MODE debe ser rest o mock')
+    IOL_MOCK_SCENARIO = os.getenv('IOL_MOCK_SCENARIO', 'normal')
+    MOCK_MODE = IOL_MODE == 'mock'
+    IOL_MOCK_POLL_SECONDS = max(5, int(os.getenv('IOL_MOCK_POLL_SECONDS', '10')))
     IOL_URL: str = "https://iol.invertironline.com/mercado/cotizaciones/argentina/cauciones"
-    CACHE_TTL_SECONDS: int = max(30, int(os.getenv('IOL_POLL_SECONDS', '300')))
-    GLOBAL_SCRAPE_INTERVAL: int = max(30, int(os.getenv('IOL_POLL_SECONDS', '300')))
-    HISTORY_MIN_INTERVAL_SECONDS: int = 30
-    PERSISTENCE_FILE: str = 'bot_datos.pickle'
+    CACHE_TTL_SECONDS: int = IOL_MOCK_POLL_SECONDS if MOCK_MODE else max(30, int(os.getenv('IOL_POLL_SECONDS', '300')))
+    GLOBAL_SCRAPE_INTERVAL: int = CACHE_TTL_SECONDS
+    HISTORY_MIN_INTERVAL_SECONDS: int = IOL_MOCK_POLL_SECONDS if MOCK_MODE else 30
+    PERSISTENCE_FILE: str = 'bot_datos_mock.pickle' if MOCK_MODE else 'bot_datos.pickle'
 
     # --- HORARIOS ---
     HORA_APERTURA = dtime(10, 25)
