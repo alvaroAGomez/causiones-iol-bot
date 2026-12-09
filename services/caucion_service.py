@@ -98,12 +98,11 @@ class ServicioCauciones:
         datos = self.obtener_datos() if datos is None else datos
         if config is not None:
             plazos = set(getattr(config, 'plazos_alertas', []))
-            if getattr(config, 'plazo_automatico', True):
-                minimo = self.plazo_minimo
-                if minimo is None and datos:
-                    minimo = min(d.dias for d in datos)
-                if minimo is not None:
-                    plazos.add(minimo)
+            minimo = self.plazo_minimo
+            if minimo is None and datos:
+                minimo = min(d.dias for d in datos)
+            if minimo is not None:
+                plazos.add(minimo)
             datos = [d for d in datos if d.dias in plazos]
         resultado = self.analizador.analizar(datos, objetivo)
         if config is not None:
