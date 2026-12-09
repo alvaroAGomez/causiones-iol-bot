@@ -128,6 +128,9 @@ def construir_bot(svc: ServicioCauciones):
                             if not hasattr(cfg, attr):
                                 setattr(cfg, attr, default)
 
+                        cfg.plazo_automatico = True  # compatibilidad con usuarios existentes
+                        if getattr(cfg, 'dias_grafico_custom', 1) == 1:
+                            cfg.dias_grafico_custom = 0
                         es_admin = (cid == Config.ID_ADMIN)
                         if cfg.autorizado or es_admin:
                             app.job_queue.run_repeating(
