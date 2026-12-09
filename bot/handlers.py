@@ -1,4 +1,5 @@
 import logging
+import asyncio
 from datetime import datetime
 
 import pytz
@@ -16,7 +17,7 @@ from services.caucion_service import ServicioCauciones
 logger = logging.getLogger(__name__)
 
 # Estados del menú
-MENU_TNA, MENU_TIEMPO, MENU_VAR, MENU_DIAS, SELECCIONANDO = range(5)
+MENU_TNA, MENU_TIEMPO, MENU_VAR, MENU_DIAS, SELECCIONANDO, MENU_PLAZOS = range(6)
 
 
 class BotHandlers:
@@ -28,11 +29,13 @@ class BotHandlers:
     #  HELPERS                                                             #
     # ------------------------------------------------------------------ #
     def _es_horario_mercado(self) -> bool:
+        if Config.MOCK_MODE:
+            return True
         tz = pytz.timezone('America/Argentina/Buenos_Aires')
         ahora = datetime.now(tz)
-        if ahora.weekday() > 4:
+        if ahora.weekday() > 4 or ahora.date() in Config.DIAS_SIN_CAUCIONES:
             return False
-        return Config.HORA_APERTURA <= ahora.time() <= Config.HORA_CIERRE
+        return Config.HORA_APERTURA <= ahora.time() < Config.HORA_CIERRE
 
     def _es_admin(self, user_id: int) -> bool:
         return user_id == Config.ID_ADMIN
@@ -318,13 +321,16 @@ class BotHandlers:
             return ConversationHandler.END
 
         cfg = context.user_data.get('config')
+        plazos = self._texto_plazos(cfg)
+        grafico = "Mínimo" if cfg.dias_grafico_custom == 0 else f"{cfg.dias_grafico_custom}d"
         top3_estado = "Activado" if cfg.mostrar_top3 else "Desactivado"
         
         keyboard = [
             [InlineKeyboardButton(f"⚙️ Tasa Objetivo (Actual: {cfg.tna_objetivo}%)", callback_data='menu_tna')],
             [InlineKeyboardButton(f"⏱️ Frecuencia (Actual: {cfg.intervalo_minutos} min)", callback_data='menu_tiempo')],
             [InlineKeyboardButton(f"🛡️ Anti-Spam (Actual: {cfg.variacion_minima}%)", callback_data='menu_var')],
-            [InlineKeyboardButton(f"📊 Días de Gráfico (Actual: {cfg.dias_grafico_custom}d)", callback_data='menu_dias')],
+            [InlineKeyboardButton(f"📅 Plazos de alertas: {plazos}", callback_data='menu_plazos')],
+            [InlineKeyboardButton(f"📊 Días de Gráfico (Actual: {grafico})", callback_data='menu_dias')],
             [InlineKeyboardButton(f"🏆 Top 3: {top3_estado}", callback_data='menu_top3')],
             [
                 InlineKeyboardButton("📈 Tendencia General", callback_data='menu_tendencia_gral'),
@@ -352,6 +358,34 @@ class BotHandlers:
             parse_mode='Markdown'
         )
         return SELECCIONANDO
+
+    @staticmethod
+    def _texto_plazos(cfg):
+        valores = ["Mínimo obligatorio"]
+        valores.extend(f"{d}d" for d in getattr(cfg, "plazos_alertas", []))
+        return ", ".join(valores)
+
+    async def input_plazos(self, update, context):
+        if not self._esta_autorizado(update.effective_user.id, context):
+            return ConversationHandler.END
+        partes = update.message.text.lower().replace(",", " ").split()
+        try:
+            if partes in (["0"], ["ninguno"], ["auto"]):
+                dias = []
+            else:
+                dias = sorted(set(int(p) for p in partes))
+            if not partes or any(d < 1 or d > 60 for d in dias):
+                raise ValueError
+        except ValueError:
+            await update.message.reply_text("Ingresá plazos adicionales entre 1 y 60 (ej.: 2 7), o 0 para ninguno.")
+            return MENU_PLAZOS
+        cfg = context.user_data["config"]
+        cfg.plazo_automatico = True
+        cfg.plazos_alertas = dias
+        cfg.ultima_tasa_notificada_max = 0.0
+        cfg.memoria_tasas_detallada = {}
+        await update.message.reply_text(f"Plazos guardados: {self._texto_plazos(cfg)}")
+        return ConversationHandler.END
 
     async def callback_menu(self, update: Update, context: ContextTypes.DEFAULT_TYPE):
         query = update.callback_query
@@ -389,11 +423,18 @@ class BotHandlers:
             )
             return MENU_VAR
             
+        elif query.data == 'menu_plazos':
+            await query.message.reply_text(
+                "El menor vencimiento habilitado por IOL siempre está incluido, incluso en feriados. "
+                "Ingresá únicamente plazos adicionales, por ejemplo 2 7. Ingresá 0 para no seguir plazos adicionales."
+            )
+            return MENU_PLAZOS
+
         elif query.data == 'menu_dias':
             await query.message.reply_text(
                 "📊 *Gráfico Personalizado*\n\n"
                 "¿Cuántos días de plazo de caución quieres seguir de cerca en tu gráfico?\n\n"
-                "👉 Escribe los días (Ej: `1` o `7`):",
+                "👉 Escribe 0 para el menor plazo automático, o un plazo exacto (ej. 7):",
                 parse_mode='Markdown'
             )
             return MENU_DIAS
@@ -480,7 +521,7 @@ class BotHandlers:
     async def input_dias(self, update: Update, context: ContextTypes.DEFAULT_TYPE):
         try:
             val = int(update.message.text)
-            if val < 1: raise ValueError
+            if not 0 <= val <= 60: raise ValueError
             cfg = context.user_data.get('config')
             cfg.dias_grafico_custom = val
             context.user_data['config'] = cfg
@@ -506,34 +547,29 @@ class BotHandlers:
         if not self._es_horario_mercado():
             return
 
-        res = self.svc.analizar(config.tna_objetivo)
+        res = await asyncio.to_thread(self.svc.analizar, config.tna_objetivo, config)
         if not res.top_3:
             return
 
         mejor_tasa = res.tasa_maxima or 0.0
         enviar = False
 
-        if res.hay_alerta_critica:
-            enviar = True
-        else:
-            if config.mostrar_top3:
-                if (res.oportunidades or res.top_3) and abs(mejor_tasa - config.ultima_tasa_notificada_max) >= config.variacion_minima:
-                    enviar = True
-            else:
-                if res.oportunidades and abs(mejor_tasa - config.ultima_tasa_notificada_max) >= config.variacion_minima:
-                    enviar = True
+        candidatas = {d.dias: d.tasa for d in res.oportunidades}
+        candidatas.update({d.dias: d.tasa for d in res.top_3 if d.tasa >= 100})
+        enviar = any(
+            dias not in config.memoria_tasas_detallada
+            or abs(tasa - config.memoria_tasas_detallada[dias]) >= config.variacion_minima
+            for dias, tasa in candidatas.items()
+        )
 
         if enviar:
             try:
                 msg = self.fmt.reporte(res, config.tna_objetivo, config.memoria_tasas_detallada, config.mostrar_top3)
                 if not msg.strip():
                     return
-                sent_msg = await context.bot.send_message(job.chat_id, msg, parse_mode='Markdown')
-                if res.hay_alerta_critica:
-                    try:
-                        await context.bot.pin_chat_message(job.chat_id, sent_msg.message_id)
-                    except:
-                        pass
+                if not self._es_horario_mercado():
+                    return
+                await context.bot.send_message(job.chat_id, ('[SIMULACIÓN] ' if Config.MOCK_MODE else '') + msg, parse_mode='Markdown')
                 config.ultima_tasa_notificada_max = mejor_tasa
                 nueva_memoria = config.memoria_tasas_detallada.copy()
                 for item in res.top_3 + res.oportunidades:
@@ -548,7 +584,7 @@ class BotHandlers:
         try:
             if not self._es_horario_mercado():
                 return
-            datos = self.svc.obtener_datos()
+            datos = await asyncio.to_thread(self.svc.obtener_datos)
             if datos:
                 logger.info(f"🔄 Global: {len(datos)} regs")
                 tz = pytz.timezone('America/Argentina/Buenos_Aires')
@@ -556,20 +592,19 @@ class BotHandlers:
                 max_tasa = max(d.tasa for d in datos) if datos else 0.0
                 if max_tasa >= 100:
                     logger.info(f"☢️ ALERTA NUCLEAR: {max_tasa}%")
-                    res_nuclear = self.svc.analizar(0)
                     for uid, data in context.application.user_data.items():
                         cfg = data.get('config')
                         if cfg and isinstance(cfg, ConfiguracionUsuario) and cfg.autorizado:
-                            if abs(max_tasa - cfg.ultima_tasa_notificada_max) >= cfg.variacion_minima:
+                            res_nuclear = self.svc.analizar(cfg.tna_objetivo, cfg, datos)
+                            tasa_usuario = res_nuclear.tasa_maxima or 0.0
+                            if res_nuclear.hay_alerta_critica and abs(tasa_usuario - cfg.ultima_tasa_notificada_max) >= cfg.variacion_minima:
                                 try:
                                     msg = self.fmt.reporte(res_nuclear, cfg.tna_objetivo, cfg.memoria_tasas_detallada, cfg.mostrar_top3)
                                     if msg.strip():
-                                        sent_msg = await context.bot.send_message(uid, msg, parse_mode='Markdown')
-                                        try:
-                                            await context.bot.pin_chat_message(uid, sent_msg.message_id)
-                                        except:
-                                            pass
-                                        cfg.ultima_tasa_notificada_max = max_tasa
+                                        if not self._es_horario_mercado():
+                                            return
+                                        await context.bot.send_message(uid, ('[SIMULACIÓN] ' if Config.MOCK_MODE else '') + msg, parse_mode='Markdown')
+                                        cfg.ultima_tasa_notificada_max = tasa_usuario
                                         nueva_memoria = cfg.memoria_tasas_detallada.copy()
                                         for item in res_nuclear.top_3 + res_nuclear.oportunidades:
                                             nueva_memoria[item.dias] = item.tasa
@@ -603,12 +638,12 @@ class BotHandlers:
             return
         self._actualizar_identidad(update.effective_user, context)
         cfg = context.user_data.get('config')
-        msg_extra = ""
+        msg_extra = "\n[SIMULACIÓN: datos ficticios]\n" if Config.MOCK_MODE else ""
         if not self._es_horario_mercado():
             msg_extra = "\n🌑 *MERCADO CERRADO* (Datos del cierre anterior)\n"
-        res = self.svc.analizar(cfg.tna_objetivo)
+        res = await asyncio.to_thread(self.svc.analizar, cfg.tna_objetivo, cfg)
         if not res.top_3:
-            return await update.message.reply_text("📉 Sin datos actualmente.")
+            return await update.message.reply_text("📉 Sin cotización para tus plazos seleccionados.")
         await update.message.reply_text(
             f"🔎 *Tasas Actuales* (Tu Objetivo: {cfg.tna_objetivo}%){msg_extra}\n\n"
             + self.fmt.reporte(res, cfg.tna_objetivo, cfg.memoria_tasas_detallada, cfg.mostrar_top3),
@@ -624,7 +659,7 @@ class BotHandlers:
         await update.effective_message.reply_text("🎨 Generando gráfico general...")
         img = GeneradorGraficos.generar_general(self.svc.get_historial())
         if img:
-            await update.effective_message.reply_photo(img, caption="📊 Tendencia General del Mercado")
+            await update.effective_message.reply_photo(img, caption=("[SIMULACIÓN] " if Config.MOCK_MODE else "") + "📊 Tendencia General del Mercado")
         else:
             await update.effective_message.reply_text("⚠️ Gráfico vacío por el momento.")
 
@@ -635,10 +670,14 @@ class BotHandlers:
         if not self.svc.tiene_grafico():
             return await update.effective_message.reply_text("⏳ Recolectando datos...")
         dias = context.user_data.get('config').dias_grafico_custom
+        if dias == 0:
+            dias = self.svc.plazo_minimo
+            if dias is None:
+                return await update.effective_message.reply_text('Todavía no hay un vencimiento mínimo disponible.')
         await update.effective_message.reply_text(f"🎨 Generando gráfico de *{dias} días*...", parse_mode='Markdown')
         img = GeneradorGraficos.generar_custom(self.svc.get_historial(), dias)
         if img:
-            await update.effective_message.reply_photo(img, caption=f"📊 Tendencia a {dias} días")
+            await update.effective_message.reply_photo(img, caption=("[SIMULACIÓN] " if Config.MOCK_MODE else "") + f"📊 Tendencia a {dias} días")
         else:
             await update.effective_message.reply_text("⚠️ Sin datos para ese plazo en este momento.")
 

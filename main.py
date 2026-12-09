@@ -27,6 +27,7 @@ from bot.handlers import (
     MENU_TIEMPO,
     MENU_VAR,
     MENU_DIAS,
+    MENU_PLAZOS,
     SELECCIONANDO,
 )
 from config import Config
@@ -34,32 +35,22 @@ from models.models import ConfiguracionUsuario
 from services.cache_service import CacheService
 from services.caucion_service import AnalizadorMercado, ServicioCauciones
 from services.historial_service import HistorialService
-from services.scraper_iol import ScraperIOLWeb
+from services.iol_rest import IOLRestProvider
 
 logger = logging.getLogger(__name__)
 
 
 def construir_servicio() -> ServicioCauciones:
-    scraper   = ScraperIOLWeb(Config.IOL_URL)
+    if Config.MOCK_MODE:
+        from services.iol_mock import construir_mock
+        logger.warning('MODO SIMULACION: datos ficticios, sin conexión a IOL')
+        scraper = construir_mock(Config.IOL_MOCK_SCENARIO)
+    else:
+        scraper = IOLRestProvider()
     cache     = CacheService()
     historial = HistorialService()
     analizador = AnalizadorMercado()
     svc = ServicioCauciones(scraper, cache, historial, analizador)
-
-    # ------------------------------------------------------------------ #
-    #  TESTING LOCAL: forzar datos sin esperar al horario de mercado.     #
-    #  Descomentar este bloque para probar el endpoint /api/estadisticas/ #
-    #  Eliminar (o volver a comentar) antes de subir a producción.        #
-    # ------------------------------------------------------------------ #
-    from datetime import datetime
-    import pytz
-    from models.models import PuntoHistorial
-    tz = pytz.timezone('America/Argentina/Buenos_Aires')
-    datos_prueba = scraper.obtener_datos()
-    if datos_prueba:
-        mapa = {d.dias: d.tasa for d in datos_prueba}
-        for _ in range(3):
-            historial._historial.append(PuntoHistorial(datetime.now(tz), mapa.copy()))
 
     return svc
 
@@ -129,12 +120,17 @@ def construir_bot(svc: ServicioCauciones):
                             ('ultima_tasa_notificada_max', 0.0),
                             ('memoria_tasas_detallada', {}),
                             ('mostrar_top3', True),
+                            ('plazo_automatico', True),
+                            ('plazos_alertas', []),
                             ('nombre', 'Desconocido'),
                             ('username', 'SinUser'),
                         ]:
                             if not hasattr(cfg, attr):
                                 setattr(cfg, attr, default)
 
+                        cfg.plazo_automatico = True  # compatibilidad con usuarios existentes
+                        if getattr(cfg, 'dias_grafico_custom', 1) == 1:
+                            cfg.dias_grafico_custom = 0
                         es_admin = (cid == Config.ID_ADMIN)
                         if cfg.autorizado or es_admin:
                             app.job_queue.run_repeating(
@@ -170,6 +166,7 @@ def construir_bot(svc: ServicioCauciones):
             MENU_TIEMPO: [MessageHandler(filters.TEXT & ~filters.COMMAND, h.input_tiempo)],
             MENU_VAR: [MessageHandler(filters.TEXT & ~filters.COMMAND, h.input_var)],
             MENU_DIAS: [MessageHandler(filters.TEXT & ~filters.COMMAND, h.input_dias)],
+            MENU_PLAZOS: [MessageHandler(filters.TEXT & ~filters.COMMAND, h.input_plazos)],
         },
         fallbacks=[CommandHandler('cancel', h.menu_cancel), CommandHandler('menu', h.cmd_menu)],
     )

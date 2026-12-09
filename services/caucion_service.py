@@ -8,7 +8,11 @@ from config import Config
 from models.models import DatosCaucion, ResultadoAnalisis
 from services.cache_service import CacheService
 from services.historial_service import HistorialService
-from services.scraper_iol import ScraperIOLWeb
+from typing import Protocol
+from threading import Lock
+
+class CaucionProvider(Protocol):
+    def obtener_datos(self) -> List[DatosCaucion]: ...
 
 logger = logging.getLogger(__name__)
 
@@ -43,7 +47,7 @@ class ServicioCauciones:
 
     def __init__(
         self,
-        scraper: ScraperIOLWeb,
+        scraper: CaucionProvider,
         cache: CacheService,
         historial: HistorialService,
         analizador: AnalizadorMercado,
@@ -53,15 +57,23 @@ class ServicioCauciones:
         self.historial = historial
         self.analizador = analizador
         self._ultimo_dato: List[DatosCaucion] = []
+        self.plazo_minimo = None
+        self._collection_lock = Lock()
 
     def _es_horario_mercado(self) -> bool:
+        if Config.MOCK_MODE:
+            return True
         tz = pytz.timezone('America/Argentina/Buenos_Aires')
         ahora = datetime.now(tz)
-        if ahora.weekday() > 4:
+        if ahora.weekday() > 4 or ahora.date() in Config.DIAS_SIN_CAUCIONES:
             return False
-        return Config.HORA_APERTURA <= ahora.time() <= Config.HORA_CIERRE
+        return Config.HORA_APERTURA <= ahora.time() < Config.HORA_CIERRE
 
     def obtener_datos(self) -> List[DatosCaucion]:
+        with self._collection_lock:
+            return self._obtener_datos()
+
+    def _obtener_datos(self) -> List[DatosCaucion]:
         if not self._es_horario_mercado():
             return self._ultimo_dato
 
@@ -70,15 +82,32 @@ class ServicioCauciones:
             return cached
 
         datos = self.scraper.obtener_datos()
+        minimo = getattr(self.scraper, 'plazo_minimo', None)
+        self.plazo_minimo = minimo if isinstance(minimo, int) else None
         if datos:
             self.cache.set(datos)
-            self.historial.agregar_punto(datos)
+            if self.plazo_minimo is not None:
+                self.historial.agregar_punto(datos, plazo_minimo=self.plazo_minimo)
+            else:
+                self.historial.agregar_punto(datos)
             self._ultimo_dato = datos
 
         return datos
 
-    def analizar(self, objetivo: float) -> ResultadoAnalisis:
-        return self.analizador.analizar(self.obtener_datos(), objetivo)
+    def analizar(self, objetivo: float, config=None, datos=None) -> ResultadoAnalisis:
+        datos = self.obtener_datos() if datos is None else datos
+        if config is not None:
+            plazos = set(getattr(config, 'plazos_alertas', []))
+            minimo = self.plazo_minimo
+            if minimo is None and datos:
+                minimo = min(d.dias for d in datos)
+            if minimo is not None:
+                plazos.add(minimo)
+            datos = [d for d in datos if d.dias in plazos]
+        resultado = self.analizador.analizar(datos, objetivo)
+        if config is not None:
+            resultado.oportunidades = sorted([d for d in datos if d.tasa >= objetivo], key=lambda d: d.dias)
+        return resultado
 
     def get_historial(self):
         return self.historial.obtener_historial()
