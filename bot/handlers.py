@@ -322,6 +322,7 @@ class BotHandlers:
 
         cfg = context.user_data.get('config')
         plazos = self._texto_plazos(cfg)
+        grafico = "Mínimo" if cfg.dias_grafico_custom == 0 else f"{cfg.dias_grafico_custom}d"
         top3_estado = "Activado" if cfg.mostrar_top3 else "Desactivado"
         
         keyboard = [
@@ -329,7 +330,7 @@ class BotHandlers:
             [InlineKeyboardButton(f"⏱️ Frecuencia (Actual: {cfg.intervalo_minutos} min)", callback_data='menu_tiempo')],
             [InlineKeyboardButton(f"🛡️ Anti-Spam (Actual: {cfg.variacion_minima}%)", callback_data='menu_var')],
             [InlineKeyboardButton(f"📅 Plazos de alertas: {plazos}", callback_data='menu_plazos')],
-            [InlineKeyboardButton(f"📊 Días de Gráfico (Actual: {cfg.dias_grafico_custom}d)", callback_data='menu_dias')],
+            [InlineKeyboardButton(f"📊 Días de Gráfico (Actual: {grafico})", callback_data='menu_dias')],
             [InlineKeyboardButton(f"🏆 Top 3: {top3_estado}", callback_data='menu_top3')],
             [
                 InlineKeyboardButton("📈 Tendencia General", callback_data='menu_tendencia_gral'),
@@ -360,7 +361,7 @@ class BotHandlers:
 
     @staticmethod
     def _texto_plazos(cfg):
-        valores = ["Auto"] if getattr(cfg, "plazo_automatico", True) else []
+        valores = ["Mínimo obligatorio"]
         valores.extend(f"{d}d" for d in getattr(cfg, "plazos_alertas", []))
         return ", ".join(valores)
 
@@ -369,15 +370,17 @@ class BotHandlers:
             return ConversationHandler.END
         partes = update.message.text.lower().replace(",", " ").split()
         try:
-            auto = "auto" in partes
-            dias = sorted(set(int(p) for p in partes if p != "auto"))
-            if (not auto and not dias) or any(d < 1 or d > 60 for d in dias):
+            if partes in (["0"], ["ninguno"], ["auto"]):
+                dias = []
+            else:
+                dias = sorted(set(int(p) for p in partes))
+            if not partes or any(d < 1 or d > 60 for d in dias):
                 raise ValueError
         except ValueError:
-            await update.message.reply_text("Ingresá auto, o plazos entre 1 y 60 separados por espacios. Ejemplo: auto 2 7")
+            await update.message.reply_text("Ingresá plazos adicionales entre 1 y 60 (ej.: 2 7), o 0 para ninguno.")
             return MENU_PLAZOS
         cfg = context.user_data["config"]
-        cfg.plazo_automatico = auto
+        cfg.plazo_automatico = True
         cfg.plazos_alertas = dias
         cfg.ultima_tasa_notificada_max = 0.0
         cfg.memoria_tasas_detallada = {}
@@ -422,8 +425,8 @@ class BotHandlers:
             
         elif query.data == 'menu_plazos':
             await query.message.reply_text(
-                "Elegí los plazos de tus alertas. Auto significa el menor vencimiento habilitado por IOL, incluso en feriados. "
-                "Podés combinarlo con días exactos: auto 2 7. También podés ingresar solo 2 3 7."
+                "El menor vencimiento habilitado por IOL siempre está incluido, incluso en feriados. "
+                "Ingresá únicamente plazos adicionales, por ejemplo 2 7. Ingresá 0 para no seguir plazos adicionales."
             )
             return MENU_PLAZOS
 
@@ -431,7 +434,7 @@ class BotHandlers:
             await query.message.reply_text(
                 "📊 *Gráfico Personalizado*\n\n"
                 "¿Cuántos días de plazo de caución quieres seguir de cerca en tu gráfico?\n\n"
-                "👉 Escribe los días (Ej: `1` o `7`):",
+                "👉 Escribe 0 para el menor plazo automático, o un plazo exacto (ej. 7):",
                 parse_mode='Markdown'
             )
             return MENU_DIAS
@@ -518,7 +521,7 @@ class BotHandlers:
     async def input_dias(self, update: Update, context: ContextTypes.DEFAULT_TYPE):
         try:
             val = int(update.message.text)
-            if val < 1: raise ValueError
+            if not 0 <= val <= 60: raise ValueError
             cfg = context.user_data.get('config')
             cfg.dias_grafico_custom = val
             context.user_data['config'] = cfg
@@ -667,6 +670,10 @@ class BotHandlers:
         if not self.svc.tiene_grafico():
             return await update.effective_message.reply_text("⏳ Recolectando datos...")
         dias = context.user_data.get('config').dias_grafico_custom
+        if dias == 0:
+            dias = self.svc.plazo_minimo
+            if dias is None:
+                return await update.effective_message.reply_text('Todavía no hay un vencimiento mínimo disponible.')
         await update.effective_message.reply_text(f"🎨 Generando gráfico de *{dias} días*...", parse_mode='Markdown')
         img = GeneradorGraficos.generar_custom(self.svc.get_historial(), dias)
         if img:

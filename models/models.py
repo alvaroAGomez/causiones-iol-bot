@@ -33,7 +33,7 @@ class ConfiguracionUsuario:
     username: str = "SinUser"
     tna_objetivo: float = 25.0
     intervalo_minutos: float = 5.0
-    dias_grafico_custom: int = 1
+    dias_grafico_custom: int = 0  # 0 = menor plazo habilitado
     variacion_minima: float = 0.5
     mostrar_top3: bool = True
     ultima_tasa_notificada_max: float = 0.0

@@ -34,5 +34,5 @@ class IOLRestTests(unittest.TestCase):
         a = ConfiguracionUsuario(plazos_alertas=[7])
         b = ConfiguracionUsuario(plazo_automatico=False, plazos_alertas=[30])
         self.assertEqual([d.dias for d in svc.analizar(0, a, data).oportunidades], [4, 7])
-        self.assertEqual([d.dias for d in svc.analizar(0, b, data).oportunidades], [30])
+        self.assertEqual([d.dias for d in svc.analizar(0, b, data).oportunidades], [4, 30])
         self.assertEqual(svc.analizar(0, ConfiguracionUsuario(), data[1:]).oportunidades, [])

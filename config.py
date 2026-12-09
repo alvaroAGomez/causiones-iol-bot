@@ -67,7 +67,7 @@ class Config:
     DEFAULT_TNA: float = 25.0
     DEFAULT_MINUTOS: float = 5.0
     DEFAULT_VARIACION: float = 0.5
-    DEFAULT_DIAS_GRAF: int = 1
+    DEFAULT_DIAS_GRAF: int = 0
 
     MAX_HISTORY_POINTS: int = 288
     MAX_DIAS_TOP3: int = 60
